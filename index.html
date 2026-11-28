@@ -89,6 +89,16 @@
   #ytWrap, #fileVideo, #screenWrap { width:100%; max-width:1100px; aspect-ratio:16/9; background:#000; border-radius:16px; box-shadow:0 20px 60px rgba(0,0,0,.5); overflow:hidden; }
   #ytWrap iframe { width:100%; height:100%; border:0; }
   #screenWrap { position:relative; }
+  #screenWrap:fullscreen { max-width:none; width:100vw; height:100vh; aspect-ratio:auto; border-radius:0; }
+  #miniCams { position:absolute; right:20px; bottom:20px; display:flex; gap:10px; z-index:5; cursor:grab; touch-action:none; user-select:none; }
+  #miniCams.dragging { cursor:grabbing; }
+  #miniCams video { width:220px; aspect-ratio:4/3; object-fit:cover; border-radius:14px; border:2px solid rgba(255,255,255,.3); background:#111; box-shadow:0 10px 30px rgba(0,0,0,.6); transition:width .2s; }
+  #miniLocal { transform:scaleX(-1); }
+  #miniCams.small video { width:120px; }
+  #miniCams.off video { display:none; }
+  #miniToggle { position:absolute; top:-12px; right:-12px; width:28px; height:28px; padding:0; border-radius:50%; font-size:13px; background:rgba(0,0,0,.75); border:1px solid var(--line); box-shadow:none; z-index:6; }
+  #miniCams.off #miniToggle { position:static; width:44px; height:44px; font-size:20px; }
+  #screenWrap:not(:fullscreen) #miniCams { display:none; }
   #screenVideo { width:100%; height:100%; object-fit:contain; background:#000; display:block; }
   #screenEmpty { position:absolute; inset:0; }
   .liveBadge { position:absolute; top:12px; left:12px; background:#e50914; padding:4px 10px; border-radius:8px; font-size:12px; font-weight:700; letter-spacing:1px; z-index:2; }
@@ -208,6 +218,11 @@
       <div id="screenWrap">
         <div class="liveBadge hidden" id="liveBadge">● CANLI</div>
         <video id="screenVideo" autoplay playsinline></video>
+        <div id="miniCams" title="Sürükleyerek taşı, çift tıkla küçült/büyüt">
+          <video id="miniRemote" autoplay playsinline muted></video>
+          <video id="miniLocal" autoplay playsinline muted></video>
+          <button id="miniToggle" title="Kameraları gizle/göster">✕</button>
+        </div>
         <div class="emptyPlayer" id="screenEmpty"><span>📺</span>Biriniz paylaşımı başlatsın</div>
       </div>
       <div class="row bigActions">
@@ -405,6 +420,7 @@ function setupCall(c) {
   call = c;
   c.on('stream', s => {
     $('remoteVideo').srcObject = s;
+    $('miniRemote').srcObject = s;
     $('waiting').classList.add('hidden');
     $('remoteName').classList.remove('hidden');
   });
@@ -439,6 +455,7 @@ function addMsg(text, who) {
   const b = document.createElement('div');
   b.className = 'bubble'; b.textContent = text;
   el.appendChild(b);
+  if (who === 'them' && document.fullscreenElement) showAlert('💬 ' + theirName + ': ' + text);
   if (who !== 'sys') {
     const m = document.createElement('div');
     m.className = 'meta';
@@ -470,7 +487,7 @@ function spawnHearts(emojis = ['❤️','💕','💖','😘','🥰'], count = 12
       h.className = 'heart';
       h.textContent = emojis[Math.floor(Math.random()*emojis.length)];
       h.style.left = (Math.random()*90 + 5) + 'vw';
-      document.body.appendChild(h);
+      overlayRoot().appendChild(h);
       setTimeout(() => h.remove(), 3200);
     }, i * 120);
   }
@@ -543,8 +560,10 @@ function runCountdown() {
 }
 
 let alertTimer;
+function overlayRoot() { return document.fullscreenElement || document.body; }
 function showAlert(text) {
   const el = $('alertBox');
+  if (el.parentNode !== overlayRoot()) overlayRoot().appendChild(el);
   el.textContent = text;
   el.classList.add('hidden'); void el.offsetWidth; el.classList.remove('hidden');
   clearTimeout(alertTimer); alertTimer = setTimeout(() => el.classList.add('hidden'), 3500);
@@ -621,6 +640,7 @@ let screenStream = null, screenCall = null, remoteScreenCall = null;
 if (!navigator.mediaDevices?.getDisplayMedia) $('shareStartBtn').classList.add('hidden');
 
 function setScreenUI(state) { // 'empty' | 'sharing' | 'watching'
+  keepAwake(state !== 'empty');
   $('screenEmpty').classList.toggle('hidden', state !== 'empty');
   $('liveBadge').classList.toggle('hidden', state === 'empty');
   $('shareStopBtn').classList.toggle('hidden', state !== 'sharing');
@@ -688,6 +708,53 @@ $('fullBtn').onclick = () => {
   if (document.fullscreenElement) document.exitFullscreen();
   else $('screenWrap').requestFullscreen().catch(() => {});
 };
+
+// ---------- Tam ekranda küçük kameralar ----------
+document.addEventListener('fullscreenchange', () => {
+  const fs = document.fullscreenElement;
+  if (fs === $('screenWrap')) {
+    $('miniRemote').srcObject = $('remoteVideo').srcObject;
+    $('miniLocal').srcObject = localStream;
+  }
+  const a = $('alertBox'); if (a.parentNode !== overlayRoot()) overlayRoot().appendChild(a);
+});
+$('miniToggle').onclick = e => {
+  e.stopPropagation();
+  const mc = $('miniCams'); mc.classList.toggle('off');
+  $('miniToggle').textContent = mc.classList.contains('off') ? '📷' : '✕';
+};
+$('miniCams').ondblclick = () => $('miniCams').classList.toggle('small');
+(() => { // sürükle-bırak
+  const mc = $('miniCams'); let sx, sy, ox, oy, drag = false;
+  mc.addEventListener('pointerdown', e => {
+    if (e.target.id === 'miniToggle') return;
+    const r = mc.getBoundingClientRect(), pr = mc.parentNode.getBoundingClientRect();
+    sx = e.clientX; sy = e.clientY; ox = r.left - pr.left; oy = r.top - pr.top; drag = true;
+    mc.classList.add('dragging'); mc.setPointerCapture(e.pointerId);
+  });
+  mc.addEventListener('pointermove', e => {
+    if (!drag) return;
+    const pr = mc.parentNode.getBoundingClientRect();
+    const x = Math.max(0, Math.min(pr.width - mc.offsetWidth, ox + e.clientX - sx));
+    const y = Math.max(0, Math.min(pr.height - mc.offsetHeight, oy + e.clientY - sy));
+    Object.assign(mc.style, { left:x + 'px', top:y + 'px', right:'auto', bottom:'auto' });
+  });
+  const end = () => { drag = false; mc.classList.remove('dragging'); };
+  mc.addEventListener('pointerup', end); mc.addEventListener('pointercancel', end);
+})();
+
+// ---------- İzlerken ekran kararmasın ----------
+let wakeLock = null, wantAwake = false;
+async function keepAwake(on) {
+  wantAwake = on;
+  try {
+    if (on && !wakeLock && navigator.wakeLock) {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => { wakeLock = null; });
+    } else if (!on && wakeLock) { await wakeLock.release(); wakeLock = null; }
+  } catch (e) {}
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && wantAwake) keepAwake(true); });
 </script>
 </body>
 </html>
