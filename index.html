@@ -86,8 +86,12 @@
   .mode .lead { color:var(--muted); margin:-8px 0 4px; text-align:center; }
   .hint { color:var(--muted); max-width:640px; text-align:center; line-height:1.6; font-size:13px; }
   .row { display:flex; gap:10px; flex-wrap:wrap; justify-content:center; align-items:center; }
-  #ytWrap, #fileVideo { width:100%; max-width:1100px; aspect-ratio:16/9; background:#000; border-radius:16px; box-shadow:0 20px 60px rgba(0,0,0,.5); overflow:hidden; }
+  #ytWrap, #fileVideo, #screenWrap { width:100%; max-width:1100px; aspect-ratio:16/9; background:#000; border-radius:16px; box-shadow:0 20px 60px rgba(0,0,0,.5); overflow:hidden; }
   #ytWrap iframe { width:100%; height:100%; border:0; }
+  #screenWrap { position:relative; }
+  #screenVideo { width:100%; height:100%; object-fit:contain; background:#000; display:block; }
+  #screenEmpty { position:absolute; inset:0; }
+  .liveBadge { position:absolute; top:12px; left:12px; background:#e50914; padding:4px 10px; border-radius:8px; font-size:12px; font-weight:700; letter-spacing:1px; z-index:2; }
   .emptyPlayer { width:100%; height:100%; display:flex; flex-direction:column; align-items:center; justify-content:center; color:var(--muted); gap:8px; }
   .emptyPlayer span { font-size:48px; }
 
@@ -175,7 +179,7 @@
       <button id="joinBtn" class="ghost">Katıl →</button>
     </div>
     <div id="lobbyStatus"></div>
-    <div class="features"><span>📷 Görüntülü</span><span>🍿 Netflix senkron</span><span>▶️ YouTube</span><span>💬 Sohbet</span></div>
+    <div class="features"><span>📷 Görüntülü</span><span>📺 Ekran paylaşımı</span><span>🍿 Netflix senkron</span><span>▶️ YouTube</span><span>💬 Sohbet</span></div>
   </div>
 </section>
 
@@ -185,7 +189,8 @@
     <header>
       <span class="logo">Beraber <span class="grad-text">İzle</span> 💕</span>
       <div class="tabs">
-        <button data-mode="netflix" class="active">🍿 Netflix</button>
+        <button data-mode="screen" class="active">📺 Ekran</button>
+        <button data-mode="netflix">🍿 Netflix</button>
         <button data-mode="youtube">▶️ YouTube</button>
         <button data-mode="file">📁 Dosya</button>
       </div>
@@ -197,7 +202,25 @@
     </header>
 
     <!-- Netflix modu -->
-    <div class="mode" id="mode-netflix">
+    <div class="mode" id="mode-screen">
+      <h2>Ne açarsan o da <span class="grad-text">aynı anda</span> görsün 📺</h2>
+      <p class="lead">Bir sekmeyi ya da ekranını sesiyle paylaş, sevgilin burada canlı izlesin</p>
+      <div id="screenWrap">
+        <div class="liveBadge hidden" id="liveBadge">● CANLI</div>
+        <video id="screenVideo" autoplay playsinline></video>
+        <div class="emptyPlayer" id="screenEmpty"><span>📺</span>Biriniz paylaşımı başlatsın</div>
+      </div>
+      <div class="row bigActions">
+        <button id="shareStartBtn">▶ Paylaşımı Başlat</button>
+        <button class="ghost hidden" id="shareStopBtn">⏹ Paylaşımı Durdur</button>
+        <button class="ghost hidden" id="unmuteBtn">🔊 Sesi Aç</button>
+        <button class="ghost" id="fullBtn">⛶ Tam Ekran</button>
+      </div>
+      <div class="hint">Chrome/Edge'de açılan pencerede <b>Sekme</b>'yi seç ve <b>“Sekme sesini de paylaş”</b> kutusunu işaretle. Kulaklık takarsanız yankı olmaz. Netflix, Disney+ gibi kopya korumalı sitelerde görüntü siyah çıkar, onlar için 🍿 Netflix sekmesini kullanın.</div>
+    </div>
+
+    <!-- Netflix modu -->
+    <div class="mode hidden" id="mode-netflix">
       <h2>Bu akşam ne izliyoruz? <span class="grad-text">🍿</span></h2>
       <p class="lead">Dört adımda aynı anda izlemeye başlayın</p>
       <div class="stepGrid">
@@ -331,7 +354,7 @@ $('createBtn').onclick = async () => {
   peer = new Peer(PREFIX + roomCode, peerOptions());
   peer.on('open', () => { enterApp(); sys('Oda hazır! Linki sevgiline gönder 💌'); });
   peer.on('connection', c => setupConn(c));
-  peer.on('call', c => { c.answer(localStream); setupCall(c); });
+  peer.on('call', onIncomingCall);
   peer.on('error', e => { lobbyStatus('Hata: ' + e.type); console.error(e); });
 };
 
@@ -351,7 +374,7 @@ $('joinBtn').onclick = async () => {
       setupCall(peer.call(PREFIX + code, localStream));
     });
   });
-  peer.on('call', c => { c.answer(localStream); setupCall(c); });
+  peer.on('call', onIncomingCall);
   peer.on('error', e => {
     lobbyStatus(e.type === 'peer-unavailable' ? 'Böyle bir oda yok ya da oda sahibi çıkmış.' : 'Hata: ' + e.type);
     console.error(e);
@@ -374,6 +397,7 @@ function setupConn(c) {
     $('remoteName').classList.add('hidden');
     $('remoteVideo').srcObject = null;
     sys(theirName + ' ayrıldı 😢');
+    stopShare(false); clearRemoteScreen();
   });
 }
 
@@ -404,6 +428,7 @@ function onData(d) {
     case 'yt-load': loadYT(d.id, false); break;
     case 'yt': applyYT(d); break;
     case 'file': applyFile(d); break;
+    case 'screen-stop': clearRemoteScreen(); sys(theirName + ' paylaşımı durdurdu'); break;
   }
 }
 
@@ -589,6 +614,80 @@ function applyFile(d) {
   if (d.action === 'play') fv.play().catch(() => showAlert('Oynatmak için videoya bir kez tıkla'));
   else fv.pause();
 }
+
+// ---------- Ekran / sekme paylaşımı ----------
+const sv = $('screenVideo');
+let screenStream = null, screenCall = null, remoteScreenCall = null;
+if (!navigator.mediaDevices?.getDisplayMedia) $('shareStartBtn').classList.add('hidden');
+
+function setScreenUI(state) { // 'empty' | 'sharing' | 'watching'
+  $('screenEmpty').classList.toggle('hidden', state !== 'empty');
+  $('liveBadge').classList.toggle('hidden', state === 'empty');
+  $('shareStopBtn').classList.toggle('hidden', state !== 'sharing');
+  if (navigator.mediaDevices?.getDisplayMedia) $('shareStartBtn').classList.toggle('hidden', state === 'sharing');
+  if (state !== 'watching') $('unmuteBtn').classList.add('hidden');
+}
+
+function onIncomingCall(c) {
+  if (c.metadata?.type !== 'screen') { c.answer(localStream); setupCall(c); return; }
+  stopShare(false); // aynı anda tek kişi paylaşır
+  if (remoteScreenCall) remoteScreenCall.close();
+  remoteScreenCall = c;
+  c.answer();
+  c.on('stream', s => {
+    sv.srcObject = s; sv.muted = false;
+    switchMode('screen', false);
+    setScreenUI('watching');
+    sys(theirName + ' ekranını paylaşıyor 📺');
+    sv.play().catch(() => { sv.muted = true; sv.play().catch(() => {}); $('unmuteBtn').classList.remove('hidden'); });
+  });
+  c.on('close', () => { if (remoteScreenCall === c) clearRemoteScreen(); });
+}
+
+function clearRemoteScreen() {
+  if (remoteScreenCall) { const c = remoteScreenCall; remoteScreenCall = null; try { c.close(); } catch (e) {} }
+  if (!screenStream) { sv.srcObject = null; setScreenUI('empty'); }
+}
+
+$('shareStartBtn').onclick = async () => {
+  if (!conn || !conn.open) return showAlert('Önce sevgilin bağlansın 🙂');
+  try {
+    screenStream = await navigator.mediaDevices.getDisplayMedia({ video:{ frameRate:30 }, audio:true });
+  } catch (e) { return; } // kullanıcı vazgeçti
+  const vt = screenStream.getVideoTracks()[0];
+  if (vt) { vt.contentHint = 'motion'; vt.onended = () => stopShare(true); }
+  if (!screenStream.getAudioTracks().length) showAlert('Ses paylaşılmıyor: “Sekme sesini paylaş” kutusunu işaretlemeyi unutma');
+  if (remoteScreenCall) { remoteScreenCall.close(); remoteScreenCall = null; }
+  sv.srcObject = screenStream; sv.muted = true;
+  setScreenUI('sharing');
+  screenCall = peer.call(conn.peer, screenStream, { metadata:{ type:'screen' } });
+  const boost = () => {
+    const pc = screenCall?.peerConnection; if (!pc) return;
+    pc.getSenders().filter(s => s.track?.kind === 'video').forEach(s => {
+      const p = s.getParameters(); if (!p.encodings?.length) p.encodings = [{}];
+      p.encodings[0].maxBitrate = 6_000_000;
+      s.setParameters(p).catch(() => {});
+    });
+  };
+  setTimeout(boost, 1500); setTimeout(boost, 4000);
+  sys('Ekranını paylaşıyorsun 📺');
+};
+$('shareStopBtn').onclick = () => stopShare(true);
+
+function stopShare(notify) {
+  if (!screenStream) return;
+  screenStream.getTracks().forEach(t => t.stop());
+  screenStream = null;
+  if (screenCall) { try { screenCall.close(); } catch (e) {} screenCall = null; }
+  if (notify) send({ t:'screen-stop' });
+  sv.srcObject = null; setScreenUI('empty');
+}
+
+$('unmuteBtn').onclick = () => { sv.muted = false; sv.play().catch(() => {}); $('unmuteBtn').classList.add('hidden'); };
+$('fullBtn').onclick = () => {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else $('screenWrap').requestFullscreen().catch(() => {});
+};
 </script>
 </body>
 </html>
